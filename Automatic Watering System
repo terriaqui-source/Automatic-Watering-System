@@ -1,0 +1,120 @@
+#define SOIL_MOISTURE_PIN A0
+#define PH_SENSOR_PIN A1
+#define RELAY_PIN 7
+#define BLUETOOTH_RX 2 // HC-05 RX Pin
+#define BLUETOOTH_TX 3 // HC-05 TX Pin
+
+#include <SoftwareSerial.h>
+
+SoftwareSerial bluetooth(BLUETOOTH_RX, BLUETOOTH_TX);
+
+int moistureThreshold = 800; // Adjust based on sensor calibration
+
+// Calibration value for pH sensor
+float calibration_value = 21.34 - 0.7;
+unsigned long int avgval;
+int buffer_arr[10], temp;
+float ph_act;
+
+void setup() {
+    Serial.begin(9600);
+    bluetooth.begin(9600);
+    pinMode(RELAY_PIN, OUTPUT);
+    digitalWrite(RELAY_PIN, HIGH);
+    Serial.println("System Initialized");
+    bluetooth.println("Bluetooth connected. System initialized.");
+}
+
+void loop() {
+    int avgSoilMoisture = getSoilMoisture();
+    int moisturePercentage = map(avgSoilMoisture, 1023, 0, 0, 100);
+    ph_act = readPH();
+
+    clearScreen();
+    displayStatus(moisturePercentage, ph_act);
+    controlPump(avgSoilMoisture);
+    checkBluetoothCommands();
+    delay(1000); // 1-second delay
+}
+
+void clearScreen() {
+    for (int i = 0; i < 50; i++) {
+        Serial.println();
+    }
+}
+
+int getSoilMoisture() {
+    int totalMoisture = 0;
+    for (int i = 0; i < 20; i++) {
+        totalMoisture += analogRead(SOIL_MOISTURE_PIN);
+        delay(50);
+    }
+    return totalMoisture / 20;
+}
+
+float readPH() {
+    for (int i = 0; i < 10; i++) {
+        buffer_arr[i] = analogRead(PH_SENSOR_PIN);
+        delay(30);
+    }
+    for (int i = 0; i < 9; i++) {
+        for (int j = i + 1; j < 10; j++) {
+            if (buffer_arr[i] > buffer_arr[j]) {
+                temp = buffer_arr[i];
+                buffer_arr[i] = buffer_arr[j];
+                buffer_arr[j] = temp;
+            }
+        }
+    }
+    avgval = 0;
+    for (int i = 2; i < 8; i++) {
+        avgval += buffer_arr[i];
+    }
+    float volt = (float)avgval * 5.0 / 1024 / 6;
+    ph_act = -5.70 * volt + calibration_value / 3;
+    if (ph_act < 0) ph_act = 0;
+    else if (ph_act > 14) ph_act = 14;
+    return ph_act;
+}
+
+void displayStatus(int moisturePercentage, float phValue) {
+    Serial.print("Average Soil Moisture: ");
+    Serial.print(moisturePercentage);
+    Serial.print("% | pH Level: ");
+    Serial.print(phValue);
+    if (phValue < 6.5) Serial.println(" (Acidic)");
+    else if (phValue > 7.5) Serial.println(" (Basic)");
+    else Serial.println(" (Neutral)");
+
+    bluetooth.print("Average Soil Moisture: ");
+    bluetooth.print(moisturePercentage);
+    bluetooth.print("% | pH Level: ");
+    bluetooth.println(phValue);
+}
+
+void controlPump(int avgSoilMoisture) {
+    if (avgSoilMoisture >= moistureThreshold) {
+        Serial.println("Soil is DRY! Turning on the pump...");
+        bluetooth.println("Soil is DRY! Pump ON");
+        digitalWrite(RELAY_PIN, HIGH);
+    } else {
+        Serial.println("Soil is WET. No need for watering");
+        bluetooth.println("Soil is WET. Pump OFF");
+        digitalWrite(RELAY_PIN, LOW);
+    }
+}
+
+void checkBluetoothCommands() {
+    if (bluetooth.available()) {
+        char command = bluetooth.read();
+        if (command == '1') {
+            Serial.println("Manual Command: Turning Pump ON");
+            bluetooth.println("Pump Turned ON via Bluetooth");
+            digitalWrite(RELAY_PIN, HIGH);
+        } else if (command == '0') {
+            Serial.println("Manual Command: Turning Pump OFF");
+            bluetooth.println("Pump Turned OFF via Bluetooth");
+            digitalWrite(RELAY_PIN, LOW);
+        }
+    }
+}
